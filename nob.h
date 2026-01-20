@@ -106,6 +106,12 @@
 #    endif // _CRT_SECURE_NO_WARNINGS
 #endif //  _WIN32
 
+// if the NOB_BUILD_INTO is defined
+#ifdef NOB_BUILD_INTO
+#define BUILD_DIR "build/"
+#define GITIGNORE_FILE ".gitignore"
+#endif
+
 #ifndef NOBDEF
 /*
    Goes before declarations and definitions of the nob functions. Useful to `#define NOBDEF static inline`
@@ -145,6 +151,7 @@
 #endif /* NOB_WARN_DEPRECATED */
 
 #include <stdbool.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -210,6 +217,8 @@
 #define NOB_ARRAY_LEN(array) (sizeof(array)/sizeof(array[0]))
 #define NOB_ARRAY_GET(array, index) \
     (NOB_ASSERT((size_t)index < NOB_ARRAY_LEN(array)), array[(size_t)index])
+
+
 
 typedef enum {
     NOB_INFO,
@@ -502,7 +511,7 @@ NOBDEF uint64_t nob_nanos_since_unspecified_epoch(void);
 
 // Same as nob_cmd_run_opt but using cool variadic macro to set the default options.
 // See https://x.com/vkrajacic/status/1749816169736073295 for more info on how to use such macros.
-#define nob_cmd_run(cmd, ...) nob_cmd_run_opt((cmd), (Nob_Cmd_Opt){__VA_ARGS__}) // i don't know how to use this
+#define nob_cmd_run(cmd, ...) nob_cmd_run_opt((cmd), (Nob_Cmd_Opt){__VA_ARGS__})
 
 // DEPRECATED:
 //
@@ -539,6 +548,7 @@ typedef struct {
 // use it as a C string.
 NOBDEF void nob_cmd_render(Nob_Cmd cmd, Nob_String_Builder *render);
 
+// So this is the wrapper macro around the nob__cmd_append function
 #define nob_cmd_append(cmd, ...) \
     nob__cmd_append(cmd, (sizeof((const char*[]){__VA_ARGS__})/sizeof(const char*)), __VA_ARGS__)
 
@@ -932,8 +942,9 @@ NOBDEF bool nob_mkdir_if_not_exists(const char *path)
 #ifdef _WIN32
     int result = _mkdir(path);
 #else
+    // first creates the dir
     int result = mkdir(path, 0755);
-#endif
+    
     if (result < 0) {
         if (errno == EEXIST) {
 #ifndef NOB_NO_ECHO
@@ -945,6 +956,29 @@ NOBDEF bool nob_mkdir_if_not_exists(const char *path)
         return false;
     }
 
+    // then if the it is the "build/" dir then only it creates the .gitignore file
+    // TODO: improve this string chaos
+    if (strcasestr(path, BUILD_DIR) != NULL) {
+        size_t path_n = strlen(path) + strlen(GITIGNORE_FILE);
+        char gitignore_file_path[path_n + 1];
+        snprintf(gitignore_file_path, path_n + 1, "%s%s", path, GITIGNORE_FILE);
+        int res_gitignore = creat(gitignore_file_path, 0755); // then creating the file
+        write(res_gitignore, (const char*)"*", 1);
+
+
+#endif
+        if (res_gitignore < 0) {
+            if (errno == EEXIST) {
+#ifndef NOB_NO_ECHO
+                nob_log(NOB_INFO, "file `%s` already exists", gitignore_file_path);
+#endif // NOB_NO_ECHO
+                return true;
+            }
+            nob_log(NOB_ERROR, "could not create file `%s`: %s", gitignore_file_path, strerror(errno));
+            return false;
+        }
+    }
+    
 #ifndef NOB_NO_ECHO
     nob_log(NOB_INFO, "created directory `%s`", path);
 #endif // NOB_NO_ECHO
@@ -1109,7 +1143,7 @@ NOBDEF bool nob_cmd_run_opt(Nob_Cmd *cmd, Nob_Cmd_Opt opt)
                 }
             }
         }
-    }
+    } 
 
     if (opt.stdin_path) {
         fdin = nob_fd_open_for_read(opt.stdin_path);
